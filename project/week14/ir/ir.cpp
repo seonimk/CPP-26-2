@@ -7,6 +7,15 @@
 #include <stdexcept>
 using namespace std;
 
+// 추가 2 : 문자열 전체를 소문자로 바꾸는 함수 (A와 a를 같은 단어로 보기 위함)
+string toLower(string text) {
+    for (char& c : text) {
+        if (c >= 'A' && c <= 'Z')
+            c = c - 'A' + 'a';
+    }
+    return text;
+}
+
 vector<string> tokenize(string text) {
     vector<string> words;
     string word = "";
@@ -90,6 +99,56 @@ vector<double> makeTFVector(const vector<string>& words, const vector<string>& v
     return tf;
 }
 
+// 추가 1 : 각 단어가 몇 개의 문서에 나왔는지 세서 IDF = log10(총 문서 수 / 단어가 나온 문서 수) 계산
+vector<double> makeIDF(const vector<Document>& documents, const vector<string>& vocabulary) {
+    vector<double> idf(vocabulary.size(), 0.0);
+
+    for (int i = 0; i < vocabulary.size(); i++) {
+        int docCount = 0;
+        for (const Document& doc : documents) {
+            if (findWord(doc.words, vocabulary[i]) != -1)
+                docCount++;
+        }
+        idf[i] = log10((double)documents.size() / docCount);
+    }
+    return idf;
+}
+
+// 추가 1 : 선택한 표현 방식에 따라 벡터를 만드는 함수
+// mode 1 : Count Vector     - 단어가 나온 횟수 그대로 (기존 TF Vector)
+// mode 2 : Binary Vector    - 단어가 있으면 1, 없으면 0
+// mode 3 : Smoothing TF     - 횟수 / 문서 내 총 단어 수 (그냥 빈도는 너무 커지므로 문서 길이로 나눔)
+// mode 4 : TF-IDF Vector    - (횟수 / 전체 단어 수) * IDF
+vector<double> makeVector(const vector<string>& words, const vector<string>& vocabulary,
+                          const vector<double>& idf, int mode) {
+    vector<double> v = makeTFVector(words, vocabulary);   // 먼저 단어 횟수를 센다
+
+    for (int i = 0; i < v.size(); i++) {
+        if (v[i] == 0)
+            continue;   // 없는 단어는 모든 방식에서 0
+
+        if (mode == 2)
+            v[i] = 1;
+        else if (mode == 3)
+            v[i] = v[i] / words.size();
+        else if (mode == 4)
+            v[i] = (v[i] / words.size()) * idf[i];
+    }
+    return v;
+}
+
+// 사용자에게 min ~ max 사이의 번호를 입력받는 함수 (잘못 입력하면 예외를 던짐)
+int askChoice(string message, int min, int max) {
+    cout << message;
+    string input;
+    getline(cin, input);
+
+    if (input.size() != 1 || input[0] < '0' + min || input[0] > '0' + max)
+        throw invalid_argument("잘못된 번호입니다: " + input);
+
+    return input[0] - '0';
+}
+
 double cosineSimilarity(const vector<double>& a, const vector<double>& b) {
     double dot = 0.0;
     double normA = 0.0;
@@ -128,7 +187,20 @@ int main() {
         for (Document& doc : documents)
             doc.load();
 
+        // 추가 2 : 전처리 방식 선택
+        int preprocess = askChoice("전처리 방식을 선택하세요 (1: 원문 그대로, 2: 소문자화): ", 1, 2);
+        // 추가 1 : 벡터 표현 방식 선택
+        int mode = askChoice("벡터 표현 방식을 선택하세요 (1: Count, 2: Binary, 3: Smoothing TF, 4: TF-IDF): ", 1, 4);
+
+        if (preprocess == 2) {
+            for (Document& doc : documents) {
+                for (string& word : doc.words)
+                    word = toLower(word);
+            }
+        }
+
         vector<string> vocabulary = buildVocabulary(documents);
+        vector<double> idf = makeIDF(documents, vocabulary);
 
         cout << "Vocabulary" << endl;
         cout << "[ ";
@@ -138,7 +210,7 @@ int main() {
         cout << "]" << endl;
 
         for (Document& doc : documents)
-            doc.tfVector = makeTFVector(doc.words, vocabulary);
+            doc.tfVector = makeVector(doc.words, vocabulary, idf, mode);
 
         cout << endl;
         cout << "Document TF Vectors" << endl;
@@ -154,9 +226,13 @@ int main() {
         string query;
         getline(cin, query);
 
+        // 질의도 문서와 같은 전처리, 같은 표현 방식으로 벡터를 만든다
+        if (preprocess == 2)
+            query = toLower(query);
+
         vector<string> queryWords = tokenize(query);
 
-        vector<double> queryVector = makeTFVector(queryWords, vocabulary);
+        vector<double> queryVector = makeVector(queryWords, vocabulary, idf, mode);
 
         cout << "Query TF Vector ";
         printVector(queryVector);
